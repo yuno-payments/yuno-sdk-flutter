@@ -1,0 +1,7 @@
+schema-version: v1.7
+sast:
+  global-config:
+    ignore-paths:
+      - "**/*.g.dart"
+      - "**/*.g.kt"
+      - "**/*.g.swift"
