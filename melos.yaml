@@ -8,7 +8,7 @@ ignore:
 scripts:
   pigeon:
     description: Regenerate the platform channel code from pigeons/yuno_sdk.dart
-    exec: dart run pigeon --input pigeons/yuno_sdk.dart
+    exec: dart run pigeon --input pigeons/yuno_sdk.dart && dart format lib/src/messages.g.dart
     packageFilters:
       scope: yuno
   # Script to generate coverage and open the report 

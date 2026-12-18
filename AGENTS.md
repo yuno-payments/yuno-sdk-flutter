@@ -12,13 +12,11 @@ The repo is public (MIT). Everything you commit is visible to merchants.
 
 The 2.x line rebuilds the plugin on the Yuno SDK 3.x (iOS `SdkPayments` 3.4.0, Android `android-sdk` 3.4.0). On `universal-SDK`:
 
-- The 1.x Dart API, its `MethodChannel` bridge and the native handlers are removed. The 2.0.0 API mirrors the native 3.x contract (`SdkPayments`, `TransactionConfig`, `Transaction`, `TransactionController`, `YunoView`) and lands over the next PRs; the channel code is generated with pigeon from `yuno_sdk/pigeons/yuno_sdk.dart` (`melos run pigeon`).
+- The 1.x Dart API, its `MethodChannel` bridge and the native handlers are removed. The 2.0.0 Dart API mirrors the native 3.x contract (`SdkPayments`, `TransactionConfig`, `Transaction`, `TransactionController`, `PaymentListController`, `YunoView`) and is in place; the channel code is generated with pigeon from `yuno_sdk/pigeons/yuno_sdk.dart` (`melos run pigeon`). The native implementations of the generated `YunoHostApi` are stubs that answer `UNIMPLEMENTED` until the iOS and Android bridge PRs land.
 - iOS is a Swift package (`yuno_sdk/ios/yuno/Package.swift`) that depends on `yuno-sdk-ios` product `SdkPayments-Static`. There is no podspec: the native SDK is not published on CocoaPods since 3.2.0, so apps need Flutter's Swift Package Manager support (on by default from Flutter 3.44; on 3.27 to 3.43 run `flutter config --enable-swift-package-manager` once per machine and in CI).
 - Android targets minSdk 23, compileSdk 35 and JVM 17 and depends only on `com.yuno.payments:android-sdk:3.4.0`, `fragment-ktx` and coroutines. The host activity must still be a `FlutterFragmentActivity`.
 - Minimum Flutter is 3.27 (`yuno_sdk/pubspec.yaml`).
 - PRs for the migration target `universal-SDK`; `master` stays on the published 1.0.19 line. `release-v2.0.0` is cut from `universal-SDK` when the migration is complete.
-
-The sections below that describe the `Yuno` class, the `"yuno/payments"` channel, its keys and the per-feature handlers document the 1.x design that was removed; they are kept until the 2.0.0 rewrite of this file and must not be used as a template for new code.
 
 ## Repo structure
 
@@ -27,27 +25,20 @@ yuno-sdk-flutter/
 ├── yuno_sdk/                                  # Main package — published as "yuno" on pub.dev
 │   ├── lib/yuno.dart                          # Library entry point (`package:yuno/yuno.dart`)
 │   ├── lib/src/
-│   │   ├── channels/
-│   │   │   └── yuno_channels.dart             # `Yuno` public API (static methods) + `_YunoChannels`
-│   │   ├── core/                              # Enums (YunoStatus, YunoLanguage), errors, YunoStatusMessage
-│   │   ├── platform_interface/
-│   │   │   ├── yuno_interface_platform.dart   # `YunoPlatform` (PlatformInterface) base class
-│   │   │   ├── yuno_method_channel.dart       # `YunoMethodChannel` default impl, MethodChannel("yuno/payments")
-│   │   │   ├── utils/                         # Notifiers (payment, enrollment, method selection), singleton
-│   │   │   └── features/                      # One folder per feature: <feature>.dart, models/ (model + parsers), keys/ where present
-│   │   │       ├── init/
-│   │   │       ├── start_payment/
-│   │   │       ├── start_payment_lite/
-│   │   │       ├── enrollment_payments/
-│   │   │       ├── seamless/
-│   │   │       ├── show_payment_methods/      # Platform view "yuno/payment_methods_view"
-│   │   │       ├── one_time_token/keys/
-│   │   │       └── payment_status/keys/
-│   │   └── widgets/                           # YunoPaymentMethods, YunoPaymentListener, YunoEnrollmentListener, YunoMultiListener, YunoReader
-│   ├── android/                               # Native Android plugin (Kotlin): YunoSdkPlugin.kt (2.x WIP)
-│   ├── ios/yuno/                              # Native iOS plugin as a Swift package: Package.swift, Sources/yuno/ (2.x WIP)
-│   ├── pigeons/yuno_sdk.dart                  # Pigeon definition of the Dart <-> native contract (2.x)
-│   ├── test/                                  # Unit + widget tests (flutter_test + mocktail)
+│   │   ├── sdk_payments.dart                  # `SdkPayments`: initialize, handleDeeplink, default controller behaviour
+│   │   ├── transaction.dart                   # `Transaction`: start, startSplit, handleDeeplink, getPaymentMethodsViews, dispose
+│   │   ├── transaction_config.dart            # `TransactionConfig.payment(...)` / `.enrollment(...)`
+│   │   ├── transaction_controller.dart        # `TransactionController`, `PaymentListController`, `OneTimeToken`
+│   │   ├── transaction_process.dart           # `TransactionProcess.onSubmit()`
+│   │   ├── yuno_view.dart                     # `YunoViewHandle` + `YunoView` widget (platform view type "yuno/view")
+│   │   ├── yuno_error_codes.dart              # `YunoErrorCodes`: PlatformException codes raised by the bridge
+│   │   ├── models/                            # Public value types: Appearance, PaymentMethodType, TransactionData, statuses, shipping, CardInfo...
+│   │   ├── internal/                          # `YunoBridge` (FlutterApi implementation + transaction registry), payload mappers, bridge handles
+│   │   └── messages.g.dart                    # Generated by pigeon from pigeons/yuno_sdk.dart; never edit by hand
+│   ├── android/src/main/kotlin/.../           # Native Android plugin: YunoSdkPlugin.kt (implements YunoHostApi) + Messages.g.kt (generated)
+│   ├── ios/yuno/                              # Native iOS plugin as a Swift package: Package.swift, Sources/yuno/YunoPlugin.swift (implements YunoHostApi) + Messages.g.swift (generated)
+│   ├── pigeons/yuno_sdk.dart                  # Pigeon definition of the Dart <-> native contract (source of truth for the channel)
+│   ├── test/                                  # Unit + widget tests (flutter_test + mocktail), helpers in test/helpers/
 │   └── CHANGELOG.md                           # Package changelog, published on pub.dev
 ├── example/                                   # Minimal demo app (also the pub.dev example)
 ├── yuno-flutter-qa-app/                       # Full-featured QA app (Riverpod + Firebase)
@@ -61,42 +52,53 @@ yuno-sdk-flutter/
 ## Architecture
 
 ```
-┌──────────────────────────────────────────┐
-│  Merchant Flutter App                    │
-└──────────────┬───────────────────────────┘
-               │ Yuno.init(), Yuno.startPayment(), ...
+┌──────────────────────────────────────────────┐
+│  Merchant Flutter App                        │
+└──────────────┬───────────────────────────────┘
+               │ SdkPayments.initialize(), Transaction(config).start(...), YunoView(view: handle)
                ▼
-┌──────────────────────────────────────────┐
-│  Public API (Yuno class)                 │  channels/yuno_channels.dart
-└──────────────┬───────────────────────────┘
+┌──────────────────────────────────────────────┐
+│  Public API                                  │  sdk_payments.dart, transaction.dart, transaction_config.dart,
+│  SdkPayments, Transaction, TransactionConfig │  transaction_controller.dart, yuno_view.dart, models/
+│  TransactionController, YunoView             │
+└──────────────┬───────────────────────────────┘
                ▼
-┌──────────────────────────────────────────┐
-│  YunoPlatform (PlatformInterface)        │  platform_interface/yuno_interface_platform.dart
-│    └── YunoMethodChannel (default impl)  │  platform_interface/yuno_method_channel.dart
-└──────────────┬───────────────────────────┘
-               │ MethodChannel("yuno/payments")
+┌──────────────────────────────────────────────┐
+│  YunoBridge (internal)                       │  internal/yuno_bridge.dart: registry of transactions, view handles,
+│  implements the generated YunoFlutterApi     │  pending createPayment / shipping requests; internal/payload_mappers.dart
+└──────────────┬───────────────────────────────┘
+               │ pigeon: YunoHostApi (Dart → native), YunoFlutterApi (native → Dart)   messages.g.dart
                ▼
-┌────────────────────────┬──────────────────────────┐
-│  Android (Kotlin)      │  iOS (Swift)             │
-│  YunoSdkAndroidPlugin  │  YunoSdkFoundationPlugin │
-│  + per-feature handlers│  + YunoMethods           │
-└────────────────────────┴──────────────────────────┘
+┌────────────────────────┬─────────────────────┐
+│  Android (Kotlin)      │  iOS (Swift)        │
+│  YunoSdkPlugin         │  YunoPlugin         │  implement YunoHostApi, call YunoFlutterApi
+│  + Messages.g.kt       │  + Messages.g.swift │
+└────────────┬───────────┴──────────┬──────────┘
+             ▼                      ▼
+   com.yuno.payments.sdk.api     SdkPayments (3.x)
 ```
 
-Channel name: `"yuno/payments"`. Dart → native method keys (raw strings, must match across Dart/Kotlin/Swift):
-`initialize`, `startPayment`, `startPaymentLite`, `continuePayment`, `enrollmentPayment`, `startPaymentSeamless`, `receiveDeeplink`, `hideLoader`.
+The contract lives in `yuno_sdk/pigeons/yuno_sdk.dart` and is the only place a channel method or payload is declared. `melos run pigeon` regenerates `lib/src/messages.g.dart`, `ios/yuno/Sources/yuno/Messages.g.swift` and `android/.../Messages.g.kt`; the three generated files are committed.
 
-- Native → Dart callbacks on the same channel: `ott`, `status`, `enrollmentStatus` (with `message` / `substatus` detail).
-- Payment-method list is a **platform view**, not a channel method: view type `yuno/payment_methods_view`, per-view channel `yuno/payment_methods_view/<viewId>` with `onSelected` and `onHeightChange`.
-- `hideLoader` is handled on iOS only; Android has no `hideLoader` branch and answers `notImplemented`.
-- Key constants per platform: Android `android/src/main/kotlin/.../core/utils/keys/Key.kt`, iOS `ios/Classes/YunoMethods/Core/Commons/Enums/Keys.swift`. On the Dart side the method keys are currently inlined in `yuno_method_channel.dart`; only `one_time_token/keys/` and `payment_status/keys/` exist as key files.
+- `YunoHostApi` (Dart → native): `initialize`, `handleDeeplink`, `defaultShowLoading`, `createTransaction`, `start`, `startSplit`, `transactionHandleDeeplink`, `getPaymentMethodsViews`, `disposeTransaction`, `submitProcess`, `showDefaultView`, `runDefaultCreatePayment`, `completeCreatePayment`, `completeShippingAddress`.
+- `YunoFlutterApi` (native → Dart): `onStatus`, `showView`, `showLoading`, `createPayment`, `onInstallmentSelected`, `onCardInfoChanged`, `onShippingAddressChanged`, `onPaymentSelected`, `onHeightChange`, `onUnenroll`.
+- Everything that crosses the bridge is a `*Payload` class or a plain value. Public Dart models never leak into the channel; `internal/payload_mappers.dart` converts both ways.
+- Handles instead of objects: `transactionId` (one per `Transaction`), `processId` (the native `TransactionProcess` behind `showView`), `requestId` (a pending `createPayment` or `onShippingAddressChanged` round trip) and `viewId` (a native view). Native keeps the real objects in registries keyed by these ids and frees them in `disposeTransaction`.
+- `createPayment` and `onShippingAddressChanged` are request/response: native sends `requestId`, Dart runs the merchant controller and answers with `completeCreatePayment(requestId, error?)` / `completeShippingAddress(requestId, update?)`. The default `SdkPayments.defaultCreatePayment(token)` answers with `runDefaultCreatePayment(requestId)` instead, so the native default runs inside the same native call.
+- Views are one platform view type, `yuno/view`, with creation parameter `viewId`. `YunoView` sizes itself from the height native reports through `onHeightChange`.
+- Errors reach Dart as `PlatformException`; the codes the bridge raises are the constants in `YunoErrorCodes`. Calls the merchant does not await (`showLoading`, `onSubmit`, the `complete*` answers, the Finalizer) report failures through `FlutterError.reportError` instead of surfacing unhandled async errors.
+- One active `Transaction` at a time: creating another before `dispose()` asserts in debug. A `Finalizer` releases a forgotten transaction, but `dispose()` is the contract.
 
 ## Public API — what merchants use
 
-- **`Yuno` class** (`lib/src/channels/yuno_channels.dart`), all static:
-  `init()`, `startPayment()`, `startPaymentLite()`, `enrollmentPayment()`, `continuePayment()`, `startPaymentSeamlessLite()`, `receiveDeeplink()`, `hideLoader()`.
-- **Widgets** (`lib/src/widgets/`): `YunoPaymentMethods` (renders the native payment-method list), `YunoPaymentListener`, `YunoEnrollmentListener`, `YunoMultiListener`.
-- **BuildContext extensions** (`YunoReader`, `widgets/yuno_reader.dart`): `context.startPayment(...)`, `context.startPaymentLite(...)`, etc.
+Everything is exported from `package:yuno/yuno.dart` and mirrors the native 3.x signatures:
+
+- **`SdkPayments`** (static): `initialize(apiKey)`, `handleDeeplink(uri)`, `defaultShowView`, `defaultShowLoading`, `defaultCreatePayment`.
+- **`TransactionConfig.payment(...)`** / **`TransactionConfig.enrollment(...)`**: named constructors instead of the two native initializers; the `controller` goes inside the config, as in the natives.
+- **`Transaction(config)`**: `start(paymentSelected)`, `startSplit(paymentsSelected)`, `handleDeeplink(uri)`, `getPaymentMethodsViews(types, controller)` (a `Map<PaymentMethodType, YunoViewHandle?>`), `dispose()`.
+- **`TransactionController`** (abstract class): `onStatus` is required; `showView`, `showLoading`, `createPayment`, `onInstallmentSelected`, `onCardInfoChanged`, `onShippingAddressChanged` have the native defaults. **`PaymentListController`**: `onPaymentSelected` required, `onHeightChange` and `onUnenroll` optional.
+- **`YunoView(view: handle)`**: renders a native view handed out by `getPaymentMethodsViews` or `showView`. `YunoViewHandle` and `TransactionProcess` are abstract: only the SDK creates them.
+- **Models** (`lib/src/models/`): `PaymentMethodSelected`, `TransactionData` and its nested objects, `PaymentMethodType` (`paymentMethodList`, `googlePay`, `applePay`), `Appearance`, `TransactionStatus` / `StatusMessage` plus the `TransactionStatuses` and `TransactionSubstatuses` constants, `InstallmentSelected`, `CardInfo`, shipping types, `TransactionViewStep`, `OneTimeToken`.
 
 ## Native sync (the tricky part)
 
@@ -119,44 +121,40 @@ Companion repos: the native Android SDK and the native iOS SDK (`yuno-payments` 
 4. Add an entry to `yuno_sdk/CHANGELOG.md`.
 5. Bump `version:` in `yuno_sdk/pubspec.yaml`.
 
-## Per-feature file pattern (the four layers)
+## The three layers of a bridge method
 
-Every method channel method has 4 parallel implementations:
-
-| Layer | Location | Example for `startPayment` |
+| Layer | Location | Example for `start` |
 |---|---|---|
-| Dart public API | `lib/src/channels/yuno_channels.dart` | `static Future<void> startPayment(...)` |
-| Dart platform interface | `lib/src/platform_interface/features/start_payment/` + `yuno_interface_platform.dart` / `yuno_method_channel.dart` | `start_payment.dart`, `models/start_payment_model.dart`, `models/parsers.dart` |
-| Android handler | `yuno_sdk/android/src/main/kotlin/com/yuno_flutter/yuno_sdk_android/features/<feature>/method_channel/` | `start_payment/method_channel/StartPaymentHandler.kt` |
-| iOS handler | `yuno_sdk/ios/Classes/` | `YunoSdkFoundationPlugin.swift` dispatch → `YunoMethods/YunoMethods.swift`, model in `YunoMethods/Models/StartPayment.swift` |
+| Contract | `yuno_sdk/pigeons/yuno_sdk.dart` → generated `messages.g.dart`, `Messages.g.swift`, `Messages.g.kt` | `@async void start(String transactionId, PaymentMethodSelectedPayload paymentSelected)` in `YunoHostApi` |
+| Dart | public type in `lib/src/` or `lib/src/models/`, mapper in `lib/src/internal/payload_mappers.dart`, call site in `transaction.dart` / `sdk_payments.dart`, callback in `internal/yuno_bridge.dart` | `Transaction.start` → `PaymentMethodSelected.toPayload()` → `hostApi.start(...)` |
+| Native | `ios/yuno/Sources/yuno/YunoPlugin.swift` and `android/src/main/kotlin/com/yuno_flutter/yuno_sdk_android/YunoSdkPlugin.kt` implement `YunoHostApi` and call `YunoFlutterApi` | `func start(transactionId:paymentSelected:completion:)` / `override fun start(transactionId, paymentSelected, callback)` |
 
-**Rule**: keys/model shape must stay in sync across all 4 layers. If you rename a key, grep the whole repo.
+**Rule**: the generated code is the contract. A method missing on a native side is a compile error there, not a runtime `MissingPluginException`; never hand-edit a `.g.*` file.
 
-## Adding a new native method — step-by-step
+## Adding a new bridge method — step-by-step
 
-1. **Define the key** as a constant in `lib/src/platform_interface/features/<feature>/keys/` (Dart), plus `Key.kt` (Android) and `Keys.swift` (iOS).
-2. **Define the model** (Dart data class + `toMap()/fromMap()` in `models/`).
-3. **Expose in `YunoPlatform`** (abstract method in `yuno_interface_platform.dart`) + implement in `YunoMethodChannel`.
-4. **Add to public `Yuno` class** (`channels/yuno_channels.dart`) forwarding to the platform instance.
-5. **Android handler**: new file under `android/src/main/kotlin/.../features/<feature>/method_channel/`. Register it in `YunoSdkAndroidPlugin.kt`'s `onMethodCall` `when` dispatch.
-6. **iOS handler**: add a case in `YunoSdkFoundationPlugin.swift`'s `switch call.method`, implement in `YunoMethods.swift` or a new feature file.
-7. **Unit test** in `yuno_sdk/test/src/` using `MockYunoPlatform` (`test/src/utils/mock_yuno_platform.dart`).
-8. **Smoke-test** in `example/` and/or `yuno-flutter-qa-app/`.
+1. **Native first.** If the native SDKs do not expose it, it is added there; the Flutter API only mirrors them.
+2. **Declare it** in `yuno_sdk/pigeons/yuno_sdk.dart`: a method on `YunoHostApi` (Dart → native) or `YunoFlutterApi` (native → Dart), with `*Payload` classes for structured data. Mark native methods that need to await something `@async`.
+3. **Regenerate**: `melos run pigeon` (or `cd yuno_sdk && dart run pigeon --input pigeons/yuno_sdk.dart`). Commit the three generated files.
+4. **Dart**: public model in `lib/src/models/` (immutable, `const` constructor, no channel types), `toPayload()` / `toModel()` in `internal/payload_mappers.dart`, the public method on `Transaction` / `SdkPayments` or the callback in `YunoBridge`, and the export in `lib/yuno.dart`.
+5. **iOS and Android**: implement the new `YunoHostApi` member in `YunoPlugin.swift` and `YunoSdkPlugin.kt` (the compiler lists what is missing) or call the new `YunoFlutterApi` method from the native controller.
+6. **Tests** in `yuno_sdk/test/`: mock `YunoHostApi` with mocktail (`test/helpers/test_bridge.dart`), call `YunoBridge.instance.<callback>` directly for native → Dart paths, and cover the mapper.
+7. **Smoke-test** in `example/` on both platforms.
 
 ## Wrapper rules
 
-- **Platform channels mirror the native SDKs.** The Dart API, its models and its keys follow the native SDK contracts; do not invent Flutter-only behaviour or payment logic. If a native SDK lacks something, it is fixed there first.
-- **A channel change needs iOS and Android.** Any new, renamed or reshaped method, key or argument ships all four layers (Dart API, Dart platform interface, Android handler, iOS handler) in the same PR. A side left behind fails silently at runtime as `MissingPluginException` or a dropped field. If a method is intentionally single-platform (like `hideLoader`), document it here and in the dartdoc.
-- **Reproduce in the native example app first.** If a bug reproduces there, it belongs in the native repo. If only Flutter fails, suspect the bridge: a key mismatch, an unmapped model field, or a callback cleared on init.
-- **iOS deeplinks**: merchants must route them through `Yuno.receiveDeeplink()` from `AppDelegate`, or the iOS payment flow hangs.
+- **The Dart API mirrors the native SDKs.** Class, method and parameter names follow the native 3.x contract (`SdkPayments`, `TransactionConfig`, `Transaction`, `TransactionController`); do not invent Flutter-only behaviour, sugar or payment logic. Deviations exist only where Flutter forces them (no `Activity`/`UIViewController` in Dart, `YunoViewHandle` + `YunoView` instead of native views, `startSplit` instead of an overload) and are recorded in the migration plan. If a native SDK lacks something, it is fixed there first.
+- **A contract change ships both platforms.** Any change to `pigeons/yuno_sdk.dart` lands with the regenerated files and the Swift and Kotlin implementations in the same PR. A field one platform does not support is still carried and ignored natively (the union approach React Native uses); document it in the README's platform differences table.
+- **Reproduce in the native example app first.** If a bug reproduces there, it belongs in the native repo. If only Flutter fails, suspect the bridge: an unmapped payload field, a handle released too early, or a callback delivered after `dispose()`.
+- **Deeplinks**: merchants route them through `SdkPayments.handleDeeplink(uri)` (or `Transaction.handleDeeplink(uri)` on Android to resume a specific transaction), or the redirect-based flows never complete.
 
 ## Dart conventions and clean code
 
 - Follow [Effective Dart](https://dart.dev/effective-dart) (style, documentation, usage, design) and `package:flutter_lints/flutter.yaml` (`yuno_sdk/analysis_options.yaml`). Analyzer warnings fail CI.
-- Null safety on (Dart `>=3.6.0 <4.0.0`, Flutter `>=3.3.0`, per `yuno_sdk/pubspec.yaml`).
-- New features must have **handler + models + parsers + keys** as separate files. Existing features do not all follow this yet: most method keys are still inlined (known debt, see "Code rules").
-- Platform-interface plugin: `plugin_platform_interface: ^2.1.8`.
-- `abstract interface class` for public abstractions (`Yuno`, `YunoPlatform`), `final class` for internals.
+- Null safety on (Dart `>=3.6.0 <4.0.0`, Flutter `>=3.27.0`, per `yuno_sdk/pubspec.yaml`). CI runs Flutter 3.27, so only APIs that exist there (for example `Color.a/.r/.g/.b`, not `Color.toARGB32`).
+- Models are plain `final class`es with `const` constructors; `abstract class` for the controllers merchants subclass; `abstract final class` for static namespaces (`SdkPayments`, `TransactionStatuses`, `YunoErrorCodes`); `sealed class` for closed unions (`PaymentMethodType`).
+- Internal types (`YunoBridge`, `TransactionRegistration`, payload mappers, `@internal` constructors) stay under `lib/src/internal/` or carry `@internal` from `package:meta`, and are never exported from `lib/yuno.dart`.
+- `constant_identifier_names` is off in `analysis_options.yaml` so `TransactionViewStep.FORM` / `.ACTION` can keep the native casing.
 - Public API is documented with dartdoc (`///`, `{@template}`); test-only accessors use `@visibleForTesting`.
 - Small, single-purpose functions and classes; names state intent; no dead code and no copy-pasted logic.
 - Format with `dart format`; do not reformat lines you are not otherwise changing.
@@ -164,13 +162,13 @@ Every method channel method has 4 parallel implementations:
 ### Code rules
 - **No `!` force-unwraps** — use `??`, `?.`, early returns, or `ArgumentError` with context.
 - **Never swallow errors** from native — surface via `PlatformException` → map to domain error.
-- **Raw channel keys** (e.g., `"startPayment"`) belong in `keys/` files, not inlined. Existing inlined keys in `yuno_method_channel.dart` are known debt: move the ones you touch.
-- **Models are immutable** (`final` fields, `const` constructors where possible).
-- **Prefer extension methods on `BuildContext`** for merchant-facing ergonomics.
+- **Strings that cross the bridge** (status names, substatuses, error codes) have constants (`TransactionStatuses`, `TransactionSubstatuses`, `YunoErrorCodes`); payload shapes live only in `pigeons/yuno_sdk.dart`.
+- **Models are immutable** (`final` fields, `const` constructors where possible) and free of channel types.
+- **No `BuildContext` extensions or listener widgets**: the 2.x API is the native API; merchants subclass `TransactionController` the same way they do on iOS and Android.
 
 ## How to test
 
-Tests live in `yuno_sdk/test/src/`. Stack: `flutter_test` + **mocktail** (dev dependencies in `yuno_sdk/pubspec.yaml`).
+Tests live in `yuno_sdk/test/`. Stack: `flutter_test` + **mocktail** (dev dependencies in `yuno_sdk/pubspec.yaml`).
 
 ```bash
 # One-time setup from the repo root
@@ -196,20 +194,22 @@ cd example && flutter run --dart-define=YUNO_API_KEY=<sandbox key>
 
 Notes:
 - `example/.env` is **tracked** in git and holds only the placeholder `YUNO_API_KEY=your_api_key_here`. Never put a real key in it. If you prefer a file, use an untracked copy (for example `example/.env.local` with `--dart-define-from-file=.env.local`) and check `git status` before committing.
-- Native Android code has a single unit test (`yuno_sdk/android/src/test/kotlin/.../YunoSdkAndroidPluginTest.kt`). No Gradle wrapper script is committed in `yuno_sdk/android/` and CI does not run it; verify native changes through `example/` and `yuno-flutter-qa-app/` on a device.
+- There are no native unit tests yet; CI does not build the native code. Verify native changes with `cd example && flutter build ios --simulator --debug` and `flutter build apk --debug`, then on a device.
 
 | File | Purpose |
 |---|---|
-| `test/src/channels/yuno_channels_test.dart` | Method channel calls (happy path + errors) |
-| `test/src/channels/yuno_status_message_test.dart` | `YunoStatusMessage` parsing |
-| `test/src/utils/mock_yuno_platform.dart` | Mock implementation of `YunoPlatform` |
-| `test/src/widgets/yuno_payment_listener_test.dart`, `yuno_enrollment_listener_test.dart`, `yuno_payment_methods_test.dart`, `yuno_multi_listener_test.dart`, `yuno_reader_test.dart` | Widget tests |
+| `test/helpers/test_bridge.dart` | `MockYunoHostApi` (mocktail), `installMockHost()`, `registerPayloadFallbacks()`, recording controllers |
+| `test/sdk_payments_test.dart` | `SdkPayments` statics forwarding to the host API |
+| `test/transaction_test.dart` | `Transaction` lifecycle: lazy `createTransaction`, `start`/`startSplit`/`handleDeeplink`, views map, `dispose`, single-active assert, retry after a failed creation |
+| `test/bridge_callbacks_test.dart` | Native → Dart callbacks through `YunoBridge`: status, `showView`/`showLoading` defaults and overrides, `createPayment` hand-back, shipping, list callbacks, height routing |
+| `test/payload_mappers_test.dart` | Model ↔ payload mapping, enum parity, `PaymentMethodType` equality, colors |
+| `test/yuno_view_test.dart` | `YunoView` sizing from the reported height; `UiKitView` on iOS, `PlatformViewLink` on Android |
 
 **Test policy:**
-- DO test: method channel contracts, models (`toMap`/`fromMap`), parsers, widget public API.
-- DON'T test: native internals (tested in the native repos), Flutter framework behavior.
+- DO test: the Dart side of the contract (what is sent to `YunoHostApi`, what each `YunoFlutterApi` callback does), mappers, the widget's public behaviour.
+- DON'T test: native internals (tested in the native repos), Flutter framework behavior, the generated code.
 - Every behaviour change gets a test; every bug fix gets a regression test that fails before the fix.
-- Mocks: `class MockX extends Mock with MockPlatformInterfaceMixin implements YunoPlatform`; register fallback values in `setUpAll`; reset `debugDefaultTargetPlatformOverride = null` in `tearDown`.
+- Mocks: `class MockYunoHostApi extends Mock implements YunoHostApi`; `installMockHost()` resets `YunoBridge` and stubs every host method; register payload fallbacks in `setUpAll`; pick the platform with `TargetPlatformVariant`, not by setting `debugDefaultTargetPlatformOverride` by hand.
 - Never weaken or delete a failing test to go green.
 
 ## Example vs QA app
@@ -246,9 +246,10 @@ Notes:
 ## Common pitfalls
 
 - **Bumping native on iOS**: Xcode caches resolved packages. After bumping the version in `Package.swift`, run `cd example && flutter build ios --config-only`; if Xcode keeps an old checksum, delete `~/Library/Caches/org.swift.swiftpm/artifacts`.
-- **Channel-key drift**: adding a method on Dart side but forgetting Android/iOS → silent `MissingPluginException` at runtime. Always ship all 4 layers in the same PR.
-- **Android handler lifecycle**: `YunoSdkAndroidPlugin` implements `ActivityAware` + `DefaultLifecycleObserver` and requires a `FlutterFragmentActivity`. Handlers that launch activities need the attached Activity reference — don't call from `onAttachedToEngine` directly.
-- **iOS deeplinks**: must be routed via `Yuno.receiveDeeplink()` from the merchant's `AppDelegate` or the iOS payment flow hangs.
+- **Stale generated code**: editing `pigeons/yuno_sdk.dart` without running `melos run pigeon` leaves Dart and native disagreeing on the channel. Regenerate and commit the three `.g.*` files together.
+- **Android activity lifecycle**: `YunoSdkPlugin` implements `ActivityAware` and reads the Activity from the binding on every call (never cache it); the host must be a `FlutterFragmentActivity`. Nothing that needs an Activity runs from `onAttachedToEngine`.
+- **Forgotten `dispose()`**: a `Transaction` that is never disposed keeps its native objects alive and, in debug, makes the next `Transaction(...)` assert. Dispose it in the `dispose()` of the `State` that created it.
+- **Deeplinks**: route them through `SdkPayments.handleDeeplink(uri)` or redirect-based payments never resume.
 - **Secrets**: never commit an API key. `example/.env` is tracked and must only ever hold the placeholder; pass real keys with `--dart-define` or an untracked file.
 
 ## Quick reference
