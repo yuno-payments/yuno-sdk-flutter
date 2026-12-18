@@ -1,0 +1,1 @@
+enum TransactionViewStep { FORM, ACTION }
