@@ -1,5 +1,8 @@
 ## Unreleased
 
+- feat: rebuild the plugin on the Yuno SDK 3.x (iOS `SdkPayments` 3.4.0, Android `android-sdk` 3.4.0). The 1.x API is removed; the new API arrives in the following changes
+- feat: distribute iOS through Swift Package Manager only. CocoaPods is no longer supported
+- feat: raise the minimum versions to Flutter 3.27, iOS 14 and Android API 23
 - docs: add a contributor guide (`AGENTS.md`) covering how to build, test and change the SDK
 
 ## 1.0.19

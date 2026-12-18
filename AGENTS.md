@@ -4,9 +4,21 @@ Instructions for every engineer and coding agent (any model) working in this rep
 
 ## What is this repo?
 
-Monorepo of the **Yuno Flutter SDK** (`yuno` on pub.dev). It is a thin wrapper: it exposes a single Dart API over a `MethodChannel` that calls the Yuno native SDKs (Android + iOS), so Flutter apps can run native payment flows (card, APMs, enrollment, seamless, render, headless). There is no Flutter-side payment logic or payment UI; almost every feature and bug lives in the native SDKs.
+Monorepo of the **Yuno Flutter SDK** (`yuno` on pub.dev). It is a thin wrapper: it exposes a single Dart API over platform channels that call the Yuno native SDKs (Android + iOS), so Flutter apps can run native payment flows (card, APMs, enrollment, seamless, render, headless). There is no Flutter-side payment logic or payment UI; almost every feature and bug lives in the native SDKs.
 
 The repo is public (MIT). Everything you commit is visible to merchants.
+
+## Status: 2.0.0 migration in progress (branch `universal-SDK`)
+
+The 2.x line rebuilds the plugin on the Yuno SDK 3.x (iOS `SdkPayments` 3.4.0, Android `android-sdk` 3.4.0). On `universal-SDK`:
+
+- The 1.x Dart API, its `MethodChannel` bridge and the native handlers are removed. The 2.0.0 API mirrors the native 3.x contract (`SdkPayments`, `TransactionConfig`, `Transaction`, `TransactionController`, `YunoView`) and lands over the next PRs; the channel code is generated with pigeon from `yuno_sdk/pigeons/yuno_sdk.dart` (`melos run pigeon`).
+- iOS is a Swift package (`yuno_sdk/ios/yuno/Package.swift`) that depends on `yuno-sdk-ios` product `SdkPayments-Static`. There is no podspec: the native SDK is not published on CocoaPods since 3.2.0, so apps need Flutter's Swift Package Manager support (on by default from Flutter 3.44; on 3.27 to 3.43 run `flutter config --enable-swift-package-manager` once per machine and in CI).
+- Android targets minSdk 23, compileSdk 35 and JVM 17 and depends only on `com.yuno.payments:android-sdk:3.4.0`, `fragment-ktx` and coroutines. The host activity must still be a `FlutterFragmentActivity`.
+- Minimum Flutter is 3.27 (`yuno_sdk/pubspec.yaml`).
+- PRs for the migration target `universal-SDK`; `master` stays on the published 1.0.19 line. `release-v2.0.0` is cut from `universal-SDK` when the migration is complete.
+
+The sections below that describe the `Yuno` class, the `"yuno/payments"` channel, its keys and the per-feature handlers document the 1.x design that was removed; they are kept until the 2.0.0 rewrite of this file and must not be used as a template for new code.
 
 ## Repo structure
 
@@ -32,9 +44,10 @@ yuno-sdk-flutter/
 │   │   │       ├── one_time_token/keys/
 │   │   │       └── payment_status/keys/
 │   │   └── widgets/                           # YunoPaymentMethods, YunoPaymentListener, YunoEnrollmentListener, YunoMultiListener, YunoReader
-│   ├── android/                               # Native Android plugin (Kotlin), one handler per feature
-│   ├── ios/                                   # Native iOS plugin (Swift), yuno.podspec
-│   ├── test/src/                              # Unit + widget tests (flutter_test + mocktail)
+│   ├── android/                               # Native Android plugin (Kotlin): YunoSdkPlugin.kt (2.x WIP)
+│   ├── ios/yuno/                              # Native iOS plugin as a Swift package: Package.swift, Sources/yuno/ (2.x WIP)
+│   ├── pigeons/yuno_sdk.dart                  # Pigeon definition of the Dart <-> native contract (2.x)
+│   ├── test/                                  # Unit + widget tests (flutter_test + mocktail)
 │   └── CHANGELOG.md                           # Package changelog, published on pub.dev
 ├── example/                                   # Minimal demo app (also the pub.dev example)
 ├── yuno-flutter-qa-app/                       # Full-featured QA app (Riverpod + Firebase)
@@ -94,14 +107,14 @@ Pinned versions live only in these files; read them there rather than copying th
 | What | Source of truth |
 |---|---|
 | Android native | `yuno_sdk/android/build.gradle` (dependency `"com.yuno.payments:android-sdk:X.Y.Z"`) |
-| iOS native | `yuno_sdk/ios/yuno.podspec` (`s.dependency 'YunoSDK', 'X.Y.Z'`) |
+| iOS native | `yuno_sdk/ios/yuno/Package.swift` (`.package(url: ".../yuno-sdk-ios", exact: "X.Y.Z")`) |
 | This package | `yuno_sdk/pubspec.yaml` (`version:`) |
 
 Companion repos: the native Android SDK and the native iOS SDK (`yuno-payments` org). Clone them next to this repo when you need to debug native behaviour.
 
 **When bumping a native version:**
-1. Bump the version string in `build.gradle` (Android) or `yuno.podspec` (iOS).
-2. Run `melos bootstrap`, then refresh pods: `cd example/ios && pod install --repo-update` (same in the QA app's `ios/`).
+1. Bump the version string in `build.gradle` (Android) or `Package.swift` (iOS).
+2. Run `melos bootstrap`, then let Flutter resolve the packages: `cd example && flutter build ios --config-only` (same in the QA app).
 3. Smoke-test both `example/` and `yuno-flutter-qa-app/` on each platform.
 4. Add an entry to `yuno_sdk/CHANGELOG.md`.
 5. Bump `version:` in `yuno_sdk/pubspec.yaml`.
@@ -208,7 +221,7 @@ Notes:
 
 ## Git / PRs / Release
 
-- **Main branch**: `master` — PRs merge here.
+- **Main branch**: `master` for the published 1.x line; `universal-SDK` for the 2.0.0 migration (see "Status" above). Migration PRs merge into `universal-SDK`.
 - **PR template**: `.github/PULL_REQUEST_TEMPLATE.md` — Purpose, Description, Related Issue, Checklist, Additional Information, Screenshots, Types of Changes, Reviewers. Fill every section; write N/A where one does not apply.
 - **PRs are in English.**
 - **Changelog**: Danger (`Dangerfile`) fails the PR unless `yuno_sdk/CHANGELOG.md` is modified. Entries go under the new version as `- feat: <user-facing description>` or `- fix: <user-facing description>`. The file is public on pub.dev: no ticket IDs, internal names or implementation details.
@@ -232,7 +245,7 @@ Notes:
 
 ## Common pitfalls
 
-- **Bumping native**: the `example/` Podfile and `yuno-flutter-qa-app/` might cache pods. After bumping iOS pod version, `cd example/ios && pod install --repo-update`.
+- **Bumping native on iOS**: Xcode caches resolved packages. After bumping the version in `Package.swift`, run `cd example && flutter build ios --config-only`; if Xcode keeps an old checksum, delete `~/Library/Caches/org.swift.swiftpm/artifacts`.
 - **Channel-key drift**: adding a method on Dart side but forgetting Android/iOS → silent `MissingPluginException` at runtime. Always ship all 4 layers in the same PR.
 - **Android handler lifecycle**: `YunoSdkAndroidPlugin` implements `ActivityAware` + `DefaultLifecycleObserver` and requires a `FlutterFragmentActivity`. Handlers that launch activities need the attached Activity reference — don't call from `onAttachedToEngine` directly.
 - **iOS deeplinks**: must be routed via `Yuno.receiveDeeplink()` from the merchant's `AppDelegate` or the iOS payment flow hangs.
@@ -249,10 +262,11 @@ Notes:
 | Analyze | `cd yuno_sdk && flutter analyze` |
 | Publish dry-run | `cd yuno_sdk && flutter pub publish --dry-run` |
 | Bump Android native | `yuno_sdk/android/build.gradle` line with `"com.yuno.payments:android-sdk:X.Y.Z"` |
-| Bump iOS native | `yuno_sdk/ios/yuno.podspec` `s.dependency 'YunoSDK', 'X.Y.Z'` |
+| Bump iOS native | `yuno_sdk/ios/yuno/Package.swift` `.package(url: ".../yuno-sdk-ios", exact: "X.Y.Z")` |
+| Regenerate channel code | `melos run pigeon` |
 | Publish | `cd yuno_sdk && flutter pub publish` |
 
 ## Supported toolchain
 
-- **Dart / Flutter constraints**: `environment:` in `yuno_sdk/pubspec.yaml` (Dart `>=3.6.0 <4.0.0`, Flutter `>=3.3.0`).
+- **Dart / Flutter constraints**: `environment:` in `yuno_sdk/pubspec.yaml` (Dart `>=3.6.0 <4.0.0`, Flutter `>=3.27.0`).
 - **Package and native versions**: read the files listed in "Native sync"; do not copy them here.
