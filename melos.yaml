@@ -3,9 +3,14 @@ name: yuno
 packages:
   - ./yuno_sdk
 ignore:
-  - examples
+  - example
 
 scripts:
+  pigeon:
+    description: Regenerate the platform channel code from pigeons/yuno_sdk.dart
+    exec: dart run pigeon --input pigeons/yuno_sdk.dart
+    packageFilters:
+      scope: yuno
   # Script to generate coverage and open the report 
   bitrise_test:
     description: Generate test, badge, and open the report

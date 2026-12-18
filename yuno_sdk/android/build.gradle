@@ -1,5 +1,5 @@
 group = "com.yuno_flutter.yuno_sdk_android"
-version = "1.0-SNAPSHOT"
+version = "2.0.0"
 
 buildscript {
     ext.kotlin_version = "1.9.25"
@@ -25,33 +25,18 @@ allprojects {
 apply plugin: "com.android.library"
 apply plugin: "kotlin-android"
 
-// Detect Kotlin version to apply Compose Compiler plugin if Kotlin >= 2.0
-def getKotlinVersion() {
-    def rootKotlinVersion = rootProject.ext.has("kotlin_version") ? rootProject.ext.get("kotlin_version") : "1.9.25"
-    return rootKotlinVersion
-}
-
-def kotlinVersion = getKotlinVersion()
-def isKotlin2 = kotlinVersion.startsWith("2.")
-
-if (isKotlin2) {
-    apply plugin: "org.jetbrains.kotlin.plugin.compose"
-}
-
 android {
-    if (project.android.hasProperty("namespace")) {
-        namespace = "com.yuno_flutter.yuno_sdk_android"
-    }
+    namespace = "com.yuno_flutter.yuno_sdk_android"
 
-    compileSdk = 34
+    compileSdk = 35
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlinOptions {
-        jvmTarget = "1.8"
+        jvmTarget = "17"
     }
 
     sourceSets {
@@ -60,42 +45,19 @@ android {
     }
 
     defaultConfig {
-        minSdk = 21
-        consumerProguardFiles 'proguard-rules.txt'
+        minSdk = 23
     }
 
     testOptions {
         unitTests.all {
             useJUnitPlatform()
-
-            testLogging {
-               events "passed", "skipped", "failed", "standardOut", "standardError"
-               outputs.upToDateWhen {false}
-               showStandardStreams = true
-            }
-        }
-    }
-
-
-    buildFeatures {
-        compose true
-    }
-
-    if (!isKotlin2) {
-        composeOptions {
-            kotlinCompilerExtensionVersion = '1.5.15'
         }
     }
 }
+
 dependencies {
-    implementation 'androidx.compose.ui:ui-android:1.8.0'
-    implementation 'androidx.compose.material:material:1.8.0'
-    implementation 'androidx.compose.runtime:runtime:1.8.0'
-    implementation "androidx.activity:activity-compose:1.10.1"
-    implementation "com.yuno.payments:android-sdk:2.22.0"
-    implementation "androidx.appcompat:appcompat:1.6.1"
+    implementation "com.yuno.payments:android-sdk:3.4.0"
+    implementation "androidx.fragment:fragment-ktx:1.6.2"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"
     testImplementation("org.jetbrains.kotlin:kotlin-test")
-    testImplementation("org.mockito:mockito-core:5.2.0")
 }
-
-

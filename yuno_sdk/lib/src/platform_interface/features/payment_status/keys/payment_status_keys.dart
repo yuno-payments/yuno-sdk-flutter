@@ -1,1 +1,0 @@
-enum PaymentStatusKeys { status }

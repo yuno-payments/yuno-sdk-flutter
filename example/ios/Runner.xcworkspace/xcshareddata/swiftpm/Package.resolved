@@ -1,0 +1,23 @@
+{
+  "pins" : [
+    {
+      "identity" : "ios-3ds-sdk-spm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/netceteragroup/ios-3ds-sdk-spm",
+      "state" : {
+        "revision" : "a7b6d70edf2971b80960c4529ca51c92466989eb",
+        "version" : "2.7.10"
+      }
+    },
+    {
+      "identity" : "yuno-sdk-ios",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/yuno-payments/yuno-sdk-ios",
+      "state" : {
+        "revision" : "005e2fe1118cd250db8c6cf7c6d25e2a3f818ae5",
+        "version" : "3.4.0"
+      }
+    }
+  ],
+  "version" : 2
+}
